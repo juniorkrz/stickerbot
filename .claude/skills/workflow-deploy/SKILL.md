@@ -9,17 +9,22 @@ description: Como buildar e fazer deploy do StickerBot em produção (Docker Com
 
 ## Topologia de produção
 
-- Roda em **Docker Compose** no servidor (`root@<PROD_HOST>`, projeto em `/root/stickerbot`). O serviço `stickerbot` usa `build: .` → Dockerfile faz `npm install` → `npm run build` (tsc) → `node dist/bot.js`.
+- Roda em **Docker Compose** no servidor (`<PROD_USER>@<PROD_HOST>`, projeto em `<PROD_DIR>`; host, usuário e pasta ficam com o operador — o servidor de produção mudou em 11/2026 e a pasta antiga `/root/stickerbot` não é mais a produção). O serviço `stickerbot` usa `build: .` → Dockerfile faz `npm install` → `npm run build` (tsc) → `node dist/bot.js`.
 - **As envs de produção ficam inline no `docker-compose.yml`** (bloco `environment:`), **não** há `.env` em prod. Quando pedirem "ajusta o .env", é o bloco do compose.
 - Volume **`/data:/data`** guarda as credenciais da sessão WhatsApp → **recriar o container NÃO pede QR de novo**.
 - O banco MySQL fica no mesmo host (acessível por `mysql`/`mysqldump` no servidor).
 
+- **Arquivos que só existem/diferem no servidor — nunca sobrescreva com a versão do repo:** `docker-compose.override.yml` (imagens compiladas para o processador do servidor, limites de memória) e o `Dockerfile` (pode ter ajuste de arquitetura, ex.: yt-dlp para ARM). Compare (`diff`) antes de enviar.
+- Se o usuário do servidor não for root, use `sudo` nos comandos `docker`.
+
 ## Ferramentas no Windows (PowerShell + PuTTY)
+
+> Se o servidor aceita **chave SSH**, use o `ssh`/`scp` do OpenSSH direto (sem senha, sem as armadilhas abaixo). O PuTTY com `-pw` só é necessário quando o acesso é por senha.
 
 Use **plink/pscp** via PowerShell (não há `sshpass`/`rsync`; OpenSSH não aceita senha por CLI):
 ```powershell
 plink -batch -ssh -pw <senha> root@<PROD_HOST> "comando remoto"
-pscp  -batch -pw <senha> "local\arquivo" root@<PROD_HOST>:/root/stickerbot/caminho
+pscp  -batch -pw <senha> "local\arquivo" root@<PROD_HOST>:<PROD_DIR>/caminho
 ```
 
 **Armadilhas de quoting (importantes):**
@@ -29,8 +34,8 @@ pscp  -batch -pw <senha> "local\arquivo" root@<PROD_HOST>:/root/stickerbot/camin
 
 ## Procedimento seguro de deploy
 
-1. **Backup** dos arquivos a sobrescrever no servidor (ex.: `cp` pra `/root/stickerbot_backup_<ts>/`). Para mudança de banco, `mysqldump` das tabelas afetadas.
-2. **`pscp`** só os arquivos alterados pros caminhos correspondentes em `/root/stickerbot/...`.
+1. **Backup** dos arquivos a sobrescrever no servidor (ex.: `cp` pra `<PROD_DIR>_backup_<ts>/`). Para mudança de banco, `mysqldump` das tabelas afetadas.
+2. **`pscp`** só os arquivos alterados pros caminhos correspondentes em `<PROD_DIR>/...`.
 3. **Normalizar LF**: `for f in ...; do sed -i 's/\r$//' $f; done` (arquivos vindos do Windows podem ter CRLF).
 4. **Validar compose** (se mexeu nele): `docker compose config -q`.
 5. **Buildar**: `docker compose build stickerbot`. O `tsc` roda aqui — **se falhar, o build falha e o container atual continua no ar** (seguro). Erros de tipo de `wa-sticker-formatter` são artefato local; compilam no Docker.
@@ -41,14 +46,14 @@ pscp  -batch -pw <senha> "local\arquivo" root@<PROD_HOST>:/root/stickerbot/camin
 
 `mysql2` e o `node_modules` vivem em `/usr/src/app` no container:
 ```powershell
-pscp -batch -pw <senha> check.js root@<PROD_HOST>:/root/stickerbot/check.js
-plink -batch -ssh -pw <senha> root@<PROD_HOST> "cd /root/stickerbot && docker compose cp check.js stickerbot:/usr/src/app/check.js && docker compose exec -T -w /usr/src/app stickerbot node check.js"
+pscp -batch -pw <senha> check.js root@<PROD_HOST>:<PROD_DIR>/check.js
+plink -batch -ssh -pw <senha> root@<PROD_HOST> "cd <PROD_DIR> && docker compose cp check.js stickerbot:/usr/src/app/check.js && docker compose exec -T -w /usr/src/app stickerbot node check.js"
 ```
-Use `-w /usr/src/app` (senão o Node não acha `mysql2`). Limpe os scripts auxiliares de `/root/stickerbot` depois — o `COPY . .` do build os arrastaria pra imagem.
+Use `-w /usr/src/app` (senão o Node não acha `mysql2`). Limpe os scripts auxiliares de `<PROD_DIR>` depois — o `COPY . .` do build os arrastaria pra imagem.
 
 ## Banco em produção (destrutivo)
 
-- **Antes de `DROP`/delete em massa: faça dump.** `mysqldump -h <host> -u <user> -p'<senha>' --no-tablespaces <db> Tabela1 Tabela2 > /root/dump_<ts>.sql`.
+- **Antes de `DROP`/delete em massa: faça dump.** `mysqldump -h <host> -u <user> -p'<senha>' --no-tablespaces <db> Tabela1 Tabela2 > ~/dump_<ts>.sql`.
 - Se for **dropar** tabelas que o `initializeDB` recria: primeiro faça **deploy do código** que removeu o `CREATE TABLE` (e o `ensureColumn`), depois dropе — senão o próximo boot recria as tabelas vazias.
 - Verifique com um script Node (padrão acima) ou `mysql -e 'SHOW TABLES'`.
 
