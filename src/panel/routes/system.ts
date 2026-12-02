@@ -3,7 +3,7 @@ import { Router } from 'express'
 import os from 'os'
 import { imageSync } from 'qr-image'
 
-import { botStartedAt, getClient, resetWhatsAppSession } from '../../bot'
+import { botStartedAt, getClient, resetWhatsAppSession, setWhatsAppEnabled } from '../../bot'
 import { bot } from '../../config'
 import { getLogBuffer, getLogger, onLog } from '../../handlers/logger'
 import { getTotalCommandsLoaded } from '../../handlers/text'
@@ -74,6 +74,14 @@ systemRouter.post('/session/reset', requireOwner, h(async (req, res) => {
   logger.warn(`[PAINEL] Sessão do WhatsApp renovada por ${req.panelUser?.phone} (${how})`)
   await resetWhatsAppSession(mode, mode === 'code' ? phone : undefined)
   res.json({ ok: true })
+}))
+
+// Liga ou desliga a sessão do WhatsApp sem apagá-la (desligada: o bot não conecta nem fica pedindo QR Code)
+systemRouter.post('/session/enabled', requireOwner, h(async (req, res) => {
+  const enabled = req.body?.enabled === true
+  logger.warn(`[PAINEL] Sessão do WhatsApp ${enabled ? 'ativada' : 'desativada'} por ${req.panelUser?.phone}`)
+  await setWhatsAppEnabled(enabled)
+  res.json({ ok: true, enabled })
 }))
 
 systemRouter.get('/logs', (req, res) => {

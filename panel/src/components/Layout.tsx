@@ -97,7 +97,8 @@ const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
     }
   ]
 
-  const statusLabel = live.whatsapp === 'open' ? 'Conectado' : live.whatsapp === 'connecting' ? 'Conectando…' : 'Desconectado'
+  const statusLabel = !live.enabled ? 'Desativado'
+    : live.whatsapp === 'open' ? 'Conectado' : live.whatsapp === 'connecting' ? 'Conectando…' : 'Desconectado'
 
   return (
     <div className="flex h-full flex-col">
@@ -107,9 +108,10 @@ const Sidebar = ({ onNavigate }: { onNavigate?: () => void }) => {
           <div className="truncate text-[15px] font-semibold leading-5">StickerBot</div>
           <Link to="/sistema" onClick={onNavigate} className="flex items-center gap-1.5 text-xs text-text-3 hover:text-text-2">
             <span className={clsx('size-2 rounded-full', {
-              'bg-accent': live.whatsapp === 'open',
-              'bg-warning': live.whatsapp === 'connecting',
-              'bg-danger': live.whatsapp === 'close'
+              'bg-accent': live.enabled && live.whatsapp === 'open',
+              'bg-warning': live.enabled && live.whatsapp === 'connecting',
+              'bg-danger': live.enabled && live.whatsapp === 'close',
+              'bg-text-3': !live.enabled
             })} />
             {statusLabel}
           </Link>
@@ -196,7 +198,7 @@ export const Layout = () => {
           <span className="font-semibold">StickerBot</span>
         </header>
 
-        {live.whatsapp === 'close' && (
+        {live.enabled && live.whatsapp === 'close' && (
           <Link to="/sistema" className="flex items-center justify-center gap-2 bg-danger px-4 py-2 text-center text-sm font-medium text-white">
             <WifiOff className="size-4" /> O WhatsApp do bot está desconectado. Toque para ver o QR Code e os logs.
           </Link>

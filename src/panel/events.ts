@@ -15,9 +15,11 @@ const connection: {
   pairingCode?: string
   reason?: string
   since: number
+  enabled: boolean // sessão do WhatsApp ligada no painel (desligada = o bot não conecta nem pede QR)
 } = {
   status: 'connecting',
-  since: Date.now()
+  since: Date.now(),
+  enabled: true
 }
 
 export const getConnectionState = () => connection
@@ -28,7 +30,8 @@ export const publicConnectionState = () => ({
   hasQr: !!connection.qr,
   hasPairingCode: !!connection.pairingCode,
   reason: connection.reason,
-  since: connection.since
+  since: connection.since,
+  enabled: connection.enabled
 })
 
 export const setConnectionState = (status: ConnectionStatus, qr?: string, reason?: string) => {
@@ -37,6 +40,11 @@ export const setConnectionState = (status: ConnectionStatus, qr?: string, reason
   connection.qr = status === 'open' ? undefined : (qr ?? connection.qr)
   if (status === 'open') connection.pairingCode = undefined
   connection.reason = status === 'open' ? undefined : (reason ?? connection.reason)
+  broadcast('connection', publicConnectionState())
+}
+
+export const setConnectionEnabled = (enabled: boolean) => {
+  connection.enabled = enabled
   broadcast('connection', publicConnectionState())
 }
 

@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import clsx from 'clsx'
-import { KeyRound, LogOut, Monitor, Pause, Play, QrCode, RefreshCcw, RotateCw, Smartphone, Trash2 } from 'lucide-react'
+import { KeyRound, LockKeyhole, LogOut, Monitor, Pause, Play, Power, PowerOff, QrCode, RefreshCcw, RotateCw, Smartphone, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { Badge, Button, Card, Field, Input, Loading, Modal, Page, PageHeader, SearchInput, Spinner, Tabs, useUi } from '../components/ui'
-import { API_BASE, del, get, post } from '../lib/api'
+import { API_BASE, del, get, post, put } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { useLiveState } from '../lib/events'
 import { formatDateTime, formatDuration, formatPhone, formatTime, timeAgo } from '../lib/format'
@@ -133,6 +133,62 @@ const Sessions = () => {
   )
 }
 
+// Senha master: entrar no painel sem esperar o PIN do WhatsApp
+const MasterPassword = () => {
+  const { toast, confirm } = useUi()
+  const status = useQuery({ queryKey: ['panel-password'], queryFn: () => get<{ hasPassword: boolean }>('/auth/password') })
+  const [password, setPassword] = useState('')
+  const [repeat, setRepeat] = useState('')
+  const [busy, setBusy] = useState(false)
+  const has = !!status.data?.hasPassword
+  const error = password && password.length < 8 ? 'Pelo menos 8 caracteres.'
+    : repeat && repeat !== password ? 'As senhas não batem.' : ''
+
+  const save = async () => {
+    setBusy(true)
+    await put('/auth/password', { password }).then(() => {
+      toast(has ? 'Senha master trocada' : 'Senha master criada')
+      setPassword('')
+      setRepeat('')
+      status.refetch()
+    }, e => toast(e.message, 'error'))
+    setBusy(false)
+  }
+
+  const remove = async () => {
+    if (!await confirm({ title: 'Remover a senha master?', message: 'O login volta a ser só pelo PIN no WhatsApp.', confirmLabel: 'Remover', danger: true })) return
+    await del('/auth/password').then(() => { toast('Senha master removida'); status.refetch() }, e => toast(e.message, 'error'))
+  }
+
+  return (
+    <Card title="Senha master" action={has && (
+      <Button size="sm" variant="ghost" className="text-danger" onClick={remove}>Remover</Button>
+    )}>
+      {status.isLoading ? <Loading /> : (
+        <div className="space-y-3">
+          <p className="text-sm text-text-2">
+            {has ? 'Ativa. Na tela de login, entre com o seu número e esta senha, sem esperar o PIN.'
+              : 'Crie uma senha para entrar no painel sem precisar do PIN pelo WhatsApp.'}
+          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={has ? 'Nova senha' : 'Senha'}>
+              <Input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} />
+            </Field>
+            <Field label="Repita a senha">
+              <Input type="password" autoComplete="new-password" value={repeat} onChange={e => setRepeat(e.target.value)} />
+            </Field>
+          </div>
+          {error && <p className="text-sm text-danger">{error}</p>}
+          <Button size="sm" variant="primary" icon={<LockKeyhole className="size-4" />} loading={busy}
+            disabled={!!error || password.length < 8 || repeat !== password} onClick={save}>
+            {has ? 'Trocar senha' : 'Criar senha'}
+          </Button>
+        </div>
+      )}
+    </Card>
+  )
+}
+
 type PairMode = 'qr' | 'code'
 
 // Renovar a sessão do WhatsApp: desconecta o aparelho atual, apaga a sessão e gera QR Code ou código de pareamento
@@ -194,19 +250,36 @@ export default function SystemPage() {
   const live = useLiveState()
   const [qrKey, setQrKey] = useState(0)
   const [renewOpen, setRenewOpen] = useState(false)
+  const [toggling, setToggling] = useState(false)
   const status = useQuery({ queryKey: ['system-status'], queryFn: () => get<SystemStatus>('/system/status'), refetchInterval: 10_000 })
 
   useEffect(() => {
-    if (live.whatsapp !== 'open') {
+    if (live.enabled && live.whatsapp !== 'open') {
       const t = setInterval(() => setQrKey(k => k + 1), 15_000)
       return () => clearInterval(t)
     }
-  }, [live.whatsapp])
+  }, [live.whatsapp, live.enabled])
 
   const s = status.data
   const restart = async () => {
     if (!await confirm({ title: 'Reiniciar o bot?', message: 'O bot fica fora do ar por alguns segundos e volta sozinho.', confirmLabel: 'Reiniciar' })) return
     await post('/system/restart').then(() => toast('Reiniciando... o painel reconecta sozinho', 'info'), e => toast(e.message, 'error'))
+  }
+
+  const toggleSession = async () => {
+    const enable = !live.enabled
+    if (!enable && !await confirm({
+      title: 'Desativar a sessão do WhatsApp?',
+      message: 'O bot sai do WhatsApp e para de pedir QR Code. A sessão salva não é apagada: ao ativar de novo, ' +
+        'ele tenta reconectar com ela. O painel continua funcionando.',
+      confirmLabel: 'Desativar',
+      danger: true
+    })) return
+    setToggling(true)
+    await post('/system/session/enabled', { enabled: enable }).then(
+      () => toast(enable ? 'Sessão ativada. Conectando ao WhatsApp...' : 'Sessão do WhatsApp desativada', 'info'),
+      e => toast(e.message, 'error'))
+    setToggling(false)
   }
 
   return (
@@ -217,13 +290,13 @@ export default function SystemPage() {
         <div className="grid gap-5 lg:grid-cols-3">
           <Card title="WhatsApp">
             <div className="flex items-center gap-2">
-              <span className={clsx('size-2.5 rounded-full', live.whatsapp === 'open' ? 'bg-accent' : live.whatsapp === 'connecting' ? 'bg-warning' : 'bg-danger')} />
-              <span className="font-medium">{live.whatsapp === 'open' ? 'Conectado' : live.whatsapp === 'connecting' ? 'Conectando' : 'Desconectado'}</span>
+              <span className={clsx('size-2.5 rounded-full', !live.enabled ? 'bg-text-3' : live.whatsapp === 'open' ? 'bg-accent' : live.whatsapp === 'connecting' ? 'bg-warning' : 'bg-danger')} />
+              <span className="font-medium">{!live.enabled ? 'Desativado' : live.whatsapp === 'open' ? 'Conectado' : live.whatsapp === 'connecting' ? 'Conectando' : 'Desconectado'}</span>
               <span className="text-sm text-text-3">desde {formatDateTime(s.connection.since)}</span>
             </div>
             {s.me && <div className="mt-2 text-sm text-text-2">{s.me.name} · {formatPhone(s.me.phone)}</div>}
             {live.whatsapp !== 'open' && live.reason && <p className="mt-2 text-sm text-warning">{live.reason}</p>}
-            {live.whatsapp !== 'open' && user?.isOwner && (live.hasPairingCode ? (
+            {live.enabled && live.whatsapp !== 'open' && user?.isOwner && (live.hasPairingCode ? (
               <div className="mt-4 text-center">
                 <PairingCode refreshKey={qrKey} />
                 <p className="mt-2 text-xs text-text-3">
@@ -241,10 +314,16 @@ export default function SystemPage() {
               </div>
             ))}
             {user?.isOwner && (
-              <Button size="sm" variant="outline" className="mt-4 w-full" icon={<RefreshCcw className="size-4" />}
-                onClick={() => setRenewOpen(true)}>
-                Renovar sessão
-              </Button>
+              <div className="mt-4 flex flex-col gap-2">
+                <Button size="sm" variant={live.enabled ? 'outline' : 'primary'} className="w-full" loading={toggling}
+                  icon={live.enabled ? <PowerOff className="size-4" /> : <Power className="size-4" />} onClick={toggleSession}>
+                  {live.enabled ? 'Desativar sessão' : 'Ativar sessão'}
+                </Button>
+                <Button size="sm" variant="outline" className="w-full" icon={<RefreshCcw className="size-4" />}
+                  onClick={() => setRenewOpen(true)}>
+                  Renovar sessão
+                </Button>
+              </div>
             )}
             <RenewSession open={renewOpen} onClose={() => setRenewOpen(false)} defaultPhone={s.me?.phone} />
           </Card>
@@ -266,6 +345,7 @@ export default function SystemPage() {
                 <dd className="flex flex-wrap justify-end gap-1">{s.onlineAdmins.map(a => <Badge key={a} tone="accent">{formatPhone(a)}</Badge>)}</dd></div>
             </dl>
           </Card>
+          {user?.isOwner && <div className="lg:col-span-3"><MasterPassword /></div>}
           <div className="lg:col-span-3"><Sessions /></div>
           <div className="lg:col-span-3"><Logs /></div>
         </div>

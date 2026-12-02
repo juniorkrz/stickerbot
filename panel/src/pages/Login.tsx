@@ -1,14 +1,26 @@
-import { ArrowLeft, KeyRound, MessageCircle, Terminal } from 'lucide-react'
+import { ArrowLeft, KeyRound, LockKeyhole, MessageCircle, Terminal } from 'lucide-react'
 import { FormEvent, useEffect, useRef, useState } from 'react'
 
-import { Button, Input } from '../components/ui'
+import { Button, Input, Tabs } from '../components/ui'
 import { post } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { formatPhone } from '../lib/format'
 import type { PanelUser } from '../lib/types'
 
+type Method = 'password' | 'pin'
+
+const readMethod = (): Method => {
+  try {
+    return localStorage.getItem('sbpanel-method') === 'pin' ? 'pin' : 'password'
+  } catch {
+    return 'password'
+  }
+}
+
 export const LoginPage = () => {
   const { setUser } = useAuth()
+  const [method, setMethodState] = useState<Method>(readMethod)
+  const [password, setPassword] = useState('')
   const [step, setStep] = useState<'phone' | 'code'>('phone')
   const [phone, setPhone] = useState(() => {
     try {
@@ -74,6 +86,45 @@ export const LoginPage = () => {
     }
   }
 
+  const setMethod = (value: Method) => {
+    setMethodState(value)
+    setError('')
+    setStep('phone')
+    try {
+      localStorage.setItem('sbpanel-method', value)
+    } catch {
+      // sem storage
+    }
+  }
+
+  const loginWithPassword = async (e: FormEvent) => {
+    e.preventDefault()
+    setError('')
+    if (digits.length < 12) {
+      setError('Digite o número completo com DDI e DDD. Ex.: 55 81 99999-9999')
+      return
+    }
+    if (!password) {
+      setError('Digite a senha master.')
+      return
+    }
+    setLoading(true)
+    try {
+      const res = await post<{ user: PanelUser }>('/auth/password', { phone: digits, password })
+      try {
+        localStorage.setItem('sbpanel-phone', digits)
+      } catch {
+        // sem storage
+      }
+      setUser(res.user)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Número ou senha incorretos.')
+      setPassword('')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const onCodeChange = (value: string) => {
     const clean = value.replace(/\D/g, '').slice(0, 6)
     setCode(clean)
@@ -90,7 +141,39 @@ export const LoginPage = () => {
         </div>
 
         <div className="rounded-2xl border border-border bg-surface p-6 shadow-card">
-          {step === 'phone' ? (
+          <Tabs<Method> value={method} onChange={setMethod} className="mb-5" items={[
+            { value: 'password', label: <span className="flex items-center gap-1.5"><LockKeyhole className="size-4" /> Senha</span> },
+            { value: 'pin', label: <span className="flex items-center gap-1.5"><MessageCircle className="size-4" /> PIN</span> }
+          ]} />
+          {method === 'password' ? (
+            <form onSubmit={loginWithPassword} className="space-y-4">
+              <label className="block space-y-1.5">
+                <span className="text-sm font-medium text-text-2">Seu número de WhatsApp</span>
+                <Input
+                  inputMode="tel"
+                  autoComplete="username"
+                  placeholder="55 81 99999-9999"
+                  value={phone}
+                  onChange={e => setPhone(e.target.value)}
+                />
+              </label>
+              <label className="block space-y-1.5">
+                <span className="text-sm font-medium text-text-2">Senha master</span>
+                <Input
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus={!!digits}
+                  value={password}
+                  onChange={e => setPassword(e.target.value)}
+                />
+                <span className="block text-xs text-text-3">Ainda sem senha? Entre pelo PIN e crie em Sistema › Senha master.</span>
+              </label>
+              {error && <p className="text-sm text-danger">{error}</p>}
+              <Button type="submit" variant="primary" className="w-full" loading={loading} icon={<KeyRound className="size-4" />}>
+                Entrar
+              </Button>
+            </form>
+          ) : step === 'phone' ? (
             <form onSubmit={requestCode} className="space-y-4">
               <label className="block space-y-1.5">
                 <span className="text-sm font-medium text-text-2">Seu número de WhatsApp</span>
