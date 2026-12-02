@@ -6,7 +6,7 @@ import { NextFunction, Request, Response } from 'express'
 import { getClient } from '../bot'
 import { bot, panel } from '../config'
 import { panelSessions } from '../db/schema'
-import { db } from '../handlers/db'
+import { db, getSetting, setSetting } from '../handlers/db'
 import { getLogger } from '../handlers/logger'
 import { getConnectionState } from './events'
 
@@ -158,6 +158,84 @@ export const requestCode = async (req: Request, res: Response) => {
   return res.json(generic)
 }
 
+// ---------- senha master (alternativa ao PIN) ----------
+
+const PASSWORD_KEY = 'panel.passwordHash'
+const MIN_PASSWORD = 8
+const ipFailures = new Map<string, number[]>() // senhas erradas por IP
+
+const scrypt = (password: string, salt: Buffer) => new Promise<Buffer>((resolve, reject) =>
+  crypto.scrypt(password, salt, 64, (error, key) => (error ? reject(error) : resolve(key))))
+
+// formato: scrypt$<salt hex>$<hash hex>
+const hashPassword = async (password: string) => {
+  const salt = crypto.randomBytes(16)
+  return `scrypt$${salt.toString('hex')}$${(await scrypt(password, salt)).toString('hex')}`
+}
+
+const checkPassword = async (password: string, stored: string) => {
+  const [scheme, saltHex, hashHex] = stored.split('$')
+  if (scheme !== 'scrypt' || !saltHex || !hashHex) return false
+  const expected = Buffer.from(hashHex, 'hex')
+  const received = await scrypt(password, Buffer.from(saltHex, 'hex'))
+  return expected.length === received.length && crypto.timingSafeEqual(expected, received)
+}
+
+const storedPassword = async () => (await getSetting(PASSWORD_KEY)) || ''
+
+export const passwordStatus = async (_req: Request, res: Response) => {
+  res.json({ hasPassword: !!(await storedPassword()) })
+}
+
+export const loginWithPassword = async (req: Request, res: Response) => {
+  const phone = normalizePhone(req.body?.phone)
+  const password = String(req.body?.password || '')
+  const ip = clientIp(req)
+
+  if (recent(ipFailures, ip).length >= MAX_FAILURES_PER_HOUR) {
+    return res.status(429).json({ error: 'Muitas tentativas erradas. Tente de novo mais tarde.' })
+  }
+  if (isLocked(phone)) return res.status(429).json({ error: 'Login bloqueado temporariamente por excesso de tentativas.' })
+
+  const stored = await storedPassword()
+  if (!stored && isPanelAdmin(phone)) {
+    return res.status(400).json({ error: 'A senha master ainda não foi criada. Entre com o PIN e crie em Sistema.' })
+  }
+
+  const ok = !!stored && !!password && await checkPassword(password, stored)
+  if (!ok || !isPanelAdmin(phone)) {
+    recent(ipFailures, ip).push(Date.now())
+    if (isPanelAdmin(phone)) await registerFailure(phone, req)
+    else logger.warn(`[PAINEL] Senha para número sem acesso: ${phone} (${origin(req)})`)
+    return res.status(400).json({ error: 'Número ou senha incorretos.' })
+  }
+
+  failures.delete(phone)
+  return startSession(req, res, phone, 'senha')
+}
+
+// cria ou troca a senha master; só com o painel já aberto
+export const setPassword = async (req: Request, res: Response) => {
+  const password = String(req.body?.password || '')
+  if (password.length < MIN_PASSWORD) {
+    return res.status(400).json({ error: `A senha precisa ter pelo menos ${MIN_PASSWORD} caracteres.` })
+  }
+  if (password.length > 200) return res.status(400).json({ error: 'Senha longa demais.' })
+  const existed = !!(await storedPassword())
+  await setSetting(PASSWORD_KEY, await hashPassword(password))
+  logger.warn(`[PAINEL] Senha master ${existed ? 'trocada' : 'criada'} (${origin(req)})`)
+  void alertOwner(`🔑 *Painel do bot*\n\nA senha master do painel foi ${existed ? 'trocada' : 'criada'}.\n${origin(req)}\n\n` +
+    'Se não foi você, abra o painel › Sistema › Sessões e encerre todas.')
+  res.json({ ok: true })
+}
+
+export const removePassword = async (req: Request, res: Response) => {
+  await setSetting(PASSWORD_KEY, '')
+  logger.warn(`[PAINEL] Senha master removida (${origin(req)})`)
+  void alertOwner(`🔑 *Painel do bot*\n\nA senha master do painel foi removida. O login volta a ser só pelo PIN.\n${origin(req)}`)
+  res.json({ ok: true })
+}
+
 export const verifyCode = async (req: Request, res: Response) => {
   const phone = normalizePhone(req.body?.phone)
   const code = String(req.body?.code || '').replace(/\D/g, '')
@@ -183,7 +261,11 @@ export const verifyCode = async (req: Request, res: Response) => {
   }
   codes.delete(phone)
   failures.delete(phone)
+  return startSession(req, res, phone, 'PIN')
+}
 
+// abre a sessão do painel (cookie) depois do PIN ou da senha
+const startSession = async (req: Request, res: Response, phone: string, method: 'PIN' | 'senha') => {
   const token = crypto.randomBytes(32).toString('hex')
   const now = new Date()
   const expiresAt = new Date(now.getTime() + panel.sessionDays * 86_400_000)
@@ -206,8 +288,8 @@ export const verifyCode = async (req: Request, res: Response) => {
     maxAge: panel.sessionDays * 86_400_000
   })
 
-  logger.info(`[PAINEL] Login do dono (${origin(req)})`)
-  void alertOwner(`✅ *Painel do bot*\n\nNovo acesso ao painel.\n${origin(req)}\n\n` +
+  logger.info(`[PAINEL] Login do dono por ${method} (${origin(req)})`)
+  void alertOwner(`✅ *Painel do bot*\n\nNovo acesso ao painel (${method}).\n${origin(req)}\n\n` +
     'Se não foi você, abra o painel › Sistema › Sessões e encerre todas.')
 
   return res.json({ ok: true, user: toPanelUser(phone) })

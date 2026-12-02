@@ -7,12 +7,17 @@ import { getLogger } from '../handlers/logger'
 import { colors } from '../utils/colors'
 import {
   listSessions,
+  loginWithPassword,
   logout,
+  passwordStatus,
+  removePassword,
   requestCode,
   requireAuth,
   requireCsrfHeader,
+  requireOwner,
   revokeOtherSessions,
   revokeSession,
+  setPassword,
   toPanelUser,
   verifyCode
 } from './auth'
@@ -24,7 +29,7 @@ import { statsRouter } from './routes/stats'
 import { systemRouter } from './routes/system'
 import { h } from './routes/util'
 
-export { clearConnectionAuth, setConnectionState, setPairingCode } from './events'
+export { clearConnectionAuth, setConnectionEnabled, setConnectionState, setPairingCode } from './events'
 export { attachMessageStore } from './messageStore'
 export { loadPanelSettings } from './settings'
 
@@ -79,6 +84,7 @@ export const mountPanel = (app: Express) => {
   // rotas públicas (login)
   api.post('/auth/request', requireCsrfHeader, h(requestCode))
   api.post('/auth/verify', requireCsrfHeader, h(verifyCode))
+  api.post('/auth/password', requireCsrfHeader, h(loginWithPassword))
   api.post('/auth/logout', requireCsrfHeader, h(logout))
 
   // daqui para baixo, só admin logado
@@ -87,6 +93,9 @@ export const mountPanel = (app: Express) => {
   api.get('/auth/sessions', h(listSessions))
   api.delete('/auth/sessions/:id', h(revokeSession))
   api.post('/auth/sessions/revoke-others', h(revokeOtherSessions))
+  api.get('/auth/password', h(passwordStatus))
+  api.put('/auth/password', requireOwner, h(setPassword))
+  api.delete('/auth/password', requireOwner, h(removePassword))
   api.use('/system', systemRouter)
   api.use('/stats', statsRouter)
   api.use('/chats', chatsRouter)

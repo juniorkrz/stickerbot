@@ -20,7 +20,16 @@ import qrcode from 'qrcode-terminal'
 import { baileys, bot } from './config'
 import { loadAdsConfig } from './handlers/ads'
 import { handleSenderParticipation } from './handlers/community'
-import { addVip, getAllBannedUsers, getVips, initializeDB, isUserBanned, senderIsVip } from './handlers/db'
+import {
+  addVip,
+  getAllBannedUsers,
+  getSetting,
+  getVips,
+  initializeDB,
+  isUserBanned,
+  senderIsVip,
+  setSetting
+} from './handlers/db'
 import { initializeEmojiMix } from './handlers/emojiMix'
 import { getLogger } from './handlers/logger'
 import { handleLimitedSender } from './handlers/senderUsage'
@@ -35,6 +44,7 @@ import {
   clearConnectionAuth,
   loadPanelSettings,
   mountPanel,
+  setConnectionEnabled,
   setConnectionState,
   setPairingCode
 } from './panel'
@@ -164,6 +174,36 @@ let pairingPhone: string | undefined = !baileys.useQrCode && baileys.phoneNumber
   : undefined
 // bumped on every session reset; events from older sockets are ignored
 let socketGeneration = 0
+// WhatsApp session switched on in the panel (Settings key wa.enabled); off = no connection, no QR code loop
+let waEnabled = true
+const WA_ENABLED_KEY = 'wa.enabled'
+
+export const isWhatsAppEnabled = () => waEnabled
+
+const persistWhatsAppEnabled = async (enabled: boolean) => {
+  waEnabled = enabled
+  setConnectionEnabled(enabled)
+  await setSetting(WA_ENABLED_KEY, enabled ? '1' : '0')
+}
+
+// panel: switches the WhatsApp session off (keeps the saved credentials) or back on
+export const setWhatsAppEnabled = async (enabled: boolean) => {
+  if (enabled === waEnabled) return
+  await persistWhatsAppEnabled(enabled)
+  socketGeneration++
+  if (enabled) {
+    logger.info(`${colors.green}[WA]${colors.reset} Session enabled in the panel, connecting...`)
+    await connectToWhatsApp()
+    return
+  }
+  // ends the socket without logging out, so the session can be resumed later
+  client?.end(undefined)
+  qr = undefined
+  pairingCode = undefined
+  setConnectionState('close')
+  clearConnectionAuth('Sessão do WhatsApp desativada no painel.')
+  logger.warn(`${colors.green}[WA]${colors.yellow} Session disabled in the panel (credentials kept)`)
+}
 
 // moves the credentials away so the next connection starts a new session (QR code / pairing code)
 const discardCredentials = async () => {
@@ -178,6 +218,8 @@ const discardCredentials = async () => {
 
 // panel: disconnects the current device, discards the session and starts a new one
 export const resetWhatsAppSession = async (mode: 'qr' | 'code', phone?: string) => {
+  // renewing means the owner wants the bot connected again
+  if (!waEnabled) await persistWhatsAppEnabled(true)
   pairingPhone = mode === 'code' ? phone : undefined
   socketGeneration++
   const old = client
@@ -193,6 +235,7 @@ export const resetWhatsAppSession = async (mode: 'qr' | 'code', phone?: string) 
 }
 
 const connectToWhatsApp = async () => {
+  if (!waEnabled) return
   const generation = socketGeneration
   const isCurrent = () => generation === socketGeneration
   const { state, saveCreds } = await useMultiFileAuthState(directories.creds)
@@ -620,7 +663,15 @@ const stickerBot = async () => {
   await loadAdsConfig()
   await initializeEmojiMix()
 
-  connectToWhatsApp()
+  if ((await getSetting(WA_ENABLED_KEY)) === '0') {
+    waEnabled = false
+    setConnectionEnabled(false)
+    setConnectionState('close')
+    clearConnectionAuth('Sessão do WhatsApp desativada no painel.')
+    logger.warn(`${colors.green}[WA]${colors.yellow} Session is disabled in the panel, not connecting`)
+  } else {
+    connectToWhatsApp()
+  }
 
   scheduleAutoRestart()
 

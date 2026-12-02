@@ -17,7 +17,8 @@ let state = {
   whatsapp: 'connecting' as ConnectionStatus,
   hasQr: false,
   hasPairingCode: false,
-  reason: undefined as string | undefined
+  reason: undefined as string | undefined,
+  enabled: true // sessão do WhatsApp ligada no painel
 }
 const stateListeners = new Set<() => void>()
 const setState = (patch: Partial<typeof state>) => {
@@ -39,8 +40,9 @@ export const startEvents = () => {
         return
       }
       if (type === 'connection') {
-        const c = data as { status: ConnectionStatus, hasQr: boolean, hasPairingCode: boolean, reason?: string }
-        setState({ whatsapp: c.status, hasQr: c.hasQr, hasPairingCode: !!c.hasPairingCode, reason: c.reason })
+        const c = data as { status: ConnectionStatus, hasQr: boolean, hasPairingCode: boolean, reason?: string, enabled?: boolean }
+        setState({ whatsapp: c.status, hasQr: c.hasQr, hasPairingCode: !!c.hasPairingCode, reason: c.reason,
+          enabled: c.enabled !== false })
       }
       handlers.get(type)?.forEach(h => h(data))
     })
