@@ -307,6 +307,7 @@ export default function SystemPage() {
               <div className="mt-4 text-center">
                 <img key={qrKey} src={`${API_BASE}/system/qr?k=${qrKey}`} alt="QR Code" className="mx-auto w-56 rounded-lg bg-white p-2" />
                 <p className="mt-2 text-xs text-text-3">No celular do bot: WhatsApp › Aparelhos conectados › Conectar aparelho</p>
+                <p className="mt-1 text-xs text-text-3">Se ninguém ler em 5 minutos, a sessão é desativada sozinha.</p>
               </div>
             ) : (
               <div className="mt-4 flex items-center justify-center gap-2 text-sm text-text-3">
