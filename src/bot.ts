@@ -180,6 +180,10 @@ const WA_ENABLED_KEY = 'wa.enabled'
 
 export const isWhatsAppEnabled = () => waEnabled
 
+// nobody scanned the QR code / pairing code for this long: switch the session off (turn it back on in the panel)
+const QR_TIMEOUT_MS = 5 * 60 * 1000
+let qrWaitingSince: number | undefined
+
 const persistWhatsAppEnabled = async (enabled: boolean) => {
   waEnabled = enabled
   setConnectionEnabled(enabled)
@@ -189,6 +193,7 @@ const persistWhatsAppEnabled = async (enabled: boolean) => {
 // panel: switches the WhatsApp session off (keeps the saved credentials) or back on
 export const setWhatsAppEnabled = async (enabled: boolean) => {
   if (enabled === waEnabled) return
+  qrWaitingSince = undefined
   await persistWhatsAppEnabled(enabled)
   socketGeneration++
   if (enabled) {
@@ -219,6 +224,7 @@ const discardCredentials = async () => {
 // panel: disconnects the current device, discards the session and starts a new one
 export const resetWhatsAppSession = async (mode: 'qr' | 'code', phone?: string) => {
   // renewing means the owner wants the bot connected again
+  qrWaitingSince = undefined
   if (!waEnabled) await persistWhatsAppEnabled(true)
   pairingPhone = mode === 'code' ? phone : undefined
   socketGeneration++
@@ -265,6 +271,15 @@ const connectToWhatsApp = async () => {
 
   sock.ev.on('connection.update', async (update) => {
     if (!isCurrent() || !update.qr) return
+    qrWaitingSince ??= Date.now()
+    if (Date.now() - qrWaitingSince > QR_TIMEOUT_MS) {
+      const minutes = Math.round(QR_TIMEOUT_MS / 60_000)
+      logger.warn(`${colors.green}[WA]${colors.yellow} Nobody scanned the QR code for ${minutes} min, disabling the session`)
+      await setWhatsAppEnabled(false)
+      clearConnectionAuth(`Ninguém leu o QR Code em ${minutes} minutos e a sessão foi desativada. ` +
+        'Clique em "Ativar sessão" quando for conectar.')
+      return
+    }
     qr = update.qr
     if (pairingPhone && !sock.authState.creds.registered) {
       if (pairingRequested) return
@@ -304,6 +319,7 @@ const connectToWhatsApp = async () => {
       await delay(statusCode === DisconnectReason.restartRequired ? 0 : 3000)
       if (isCurrent()) connectToWhatsApp()
     } else if (connection === 'open') {
+      qrWaitingSince = undefined
       setConnectionState('open')
       logger.info(`${colors.green}[WA]${colors.reset} Opened connection`)
       if (!dev) await setupBot()
